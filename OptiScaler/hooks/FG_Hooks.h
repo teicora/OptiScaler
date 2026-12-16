@@ -42,6 +42,7 @@ class FGHooks
     inline static PFN_GetFullscreenDesc o_FGSCGetFullscreenDesc = nullptr;
     inline static PFN_Present o_FGSCPresent = nullptr;
     inline static PFN_Present1 o_FGSCPresent1 = nullptr;
+    inline static void* _origPresent1VtableEntry = nullptr;
     inline static PFN_Release o_FGRelease = nullptr;
     inline static PFN_GetFrameLatencyWaitableObject o_FGSCGetFrameLatencyWaitableObject = nullptr;
     inline static HWND _hwnd = nullptr;

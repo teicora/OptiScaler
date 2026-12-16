@@ -560,6 +560,7 @@ void FGHooks::HookFGSwapchain(IDXGISwapChain* pSwapChain)
     o_FGSCResizeTarget = (PFN_ResizeTarget) pFactoryVTable[14];
     o_FGSCGetFullscreenDesc = (PFN_GetFullscreenDesc) pFactoryVTable[19];
     o_FGSCPresent1 = (PFN_Present1) pFactoryVTable[22];
+    _origPresent1VtableEntry = pFactoryVTable[22];
     o_FGSCGetFrameLatencyWaitableObject = (PFN_GetFrameLatencyWaitableObject) pFactoryVTable[33];
     o_FGSCResizeBuffers1 = (PFN_ResizeBuffers1) pFactoryVTable[39];
 
@@ -621,6 +622,7 @@ void FGHooks::HookFGSwapchain(IDXGISwapChain* pSwapChain)
             o_FGSCResizeTarget = nullptr;
             o_FGSCGetFullscreenDesc = nullptr;
             o_FGSCPresent1 = nullptr;
+            _origPresent1VtableEntry = nullptr;
             o_FGSCResizeBuffers1 = nullptr;
             o_FGSCGetFrameLatencyWaitableObject = nullptr;
         }
@@ -1317,7 +1319,16 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     if (State::Instance().isShuttingDown)
     {
         if (pPresentParameters == nullptr)
+        {
+            void** vtable = *reinterpret_cast<void***>(This);
+            if (State::Instance().activeFgOutput == FGOutput::XeFG && o_FGSCPresent1 != nullptr &&
+                vtable != nullptr && vtable[22] != _origPresent1VtableEntry)
+            {
+                DXGI_PRESENT_PARAMETERS emptyParams {};
+                return o_FGSCPresent1((IDXGISwapChain1*) This, SyncInterval, Flags, &emptyParams);
+            }
             return o_FGSCPresent(This, SyncInterval, Flags);
+        }
         else
             return o_FGSCPresent1((IDXGISwapChain1*) This, SyncInterval, Flags, pPresentParameters);
     }
@@ -1413,7 +1424,31 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
 
     HRESULT result;
     if (pPresentParameters == nullptr)
-        result = o_FGSCPresent(This, SyncInterval, Flags);
+    {
+        // When an external hook (e.g. RE3DLSS) patches vtable[22] (Present1) on the XeFG
+        // swapchain, calling o_FGSCPresent makes igxess_fg.dll::Present invoke This->Present1()
+        // through the patched vtable, re-entering the external hook while fg->Mutex is held
+        // (causing a same-thread deadlock) and doubling frame IDs. Call o_FGSCPresent1 directly
+        // to bypass the hijacked vtable slot.
+        void** vtable = *reinterpret_cast<void***>(This);
+        if (State::Instance().activeFgOutput == FGOutput::XeFG && o_FGSCPresent1 != nullptr &&
+            vtable != nullptr && vtable[22] != _origPresent1VtableEntry)
+        {
+            static bool loggedBypass = false;
+            if (!loggedBypass)
+            {
+                LOG_INFO("Present1 vtable slot patched externally ({:X} -> {:X}), calling o_FGSCPresent1 directly",
+                         (size_t) _origPresent1VtableEntry, (size_t) vtable[22]);
+                loggedBypass = true;
+            }
+            DXGI_PRESENT_PARAMETERS emptyParams {};
+            result = o_FGSCPresent1((IDXGISwapChain1*) This, SyncInterval, Flags, &emptyParams);
+        }
+        else
+        {
+            result = o_FGSCPresent(This, SyncInterval, Flags);
+        }
+    }
     else
         result = o_FGSCPresent1((IDXGISwapChain1*) This, SyncInterval, Flags, pPresentParameters);
 
