@@ -1207,6 +1207,21 @@ static HRESULT hkD3D12CreateDevice(IUnknown* pAdapter, D3D_FEATURE_LEVEL Minimum
 {
     auto caller = Util::WhoIsTheCaller(_ReturnAddress());
 
+    static thread_local bool inD3D12CreateDevice = false;
+    if (inD3D12CreateDevice)
+    {
+        LOG_WARN("Recursive call detected (Adapter: {:X}, Level: {:X}, ppDevice: {:X}, Caller: {}), breaking cycle!",
+                 (size_t) pAdapter, (UINT) MinimumFeatureLevel, (size_t) ppDevice, caller);
+        return (ppDevice == nullptr) ? S_OK : E_FAIL;
+    }
+
+    struct ScopedD3D12CreateGuard
+    {
+        bool& flag;
+        explicit ScopedD3D12CreateGuard(bool& f) : flag(f) { flag = true; }
+        ~ScopedD3D12CreateGuard() { flag = false; }
+    } createGuard(inD3D12CreateDevice);
+
     LOG_DEBUG("Adapter: {:X}, Level: {:X}, Caller: {}", (size_t) pAdapter, (UINT) MinimumFeatureLevel, caller);
 
     if (CheckDllName(&caller, &overlayNames))

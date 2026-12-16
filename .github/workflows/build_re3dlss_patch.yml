@@ -1,0 +1,39 @@
+name: Build RE3DLSS Compatibility Patch
+
+on:
+  push:
+    branches:
+      - re3dlss-fix-0.9.5
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build OptiScaler (Release x64)
+        run: msbuild /m /p:Configuration=Release /p:Platform=x64 OptiScaler.sln /verbosity:minimal
+
+      - name: Verify output DLL
+        shell: powershell
+        run: |
+          if (-not (Test-Path "x64\Release\a\OptiScaler.dll")) {
+            Write-Error "x64\Release\a\OptiScaler.dll not found!"
+            exit 1
+          }
+          Get-Item "x64\Release\a\OptiScaler.dll" | Select-Object FullName, Length, LastWriteTime
+
+      - name: Upload OptiScaler.dll
+        uses: actions/upload-artifact@v4
+        with:
+          name: OptiScaler-re3dlss-patch-x64
+          path: x64/Release/a/OptiScaler.dll
+          if-no-files-found: error
